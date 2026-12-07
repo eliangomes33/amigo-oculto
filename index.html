@@ -157,10 +157,24 @@
             color: #93c5fd;
         }
 
-        .share-box {
-            display: flex;
-            gap: 8px;
-            margin-top: 10px;
+        .participant-badge {
+            background: #0f172a;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px;
+            text-align: center;
+            margin: 16px 0;
+        }
+        .participant-badge span {
+            display: block;
+            font-size: 0.8rem;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .participant-badge strong {
+            font-size: 1.35rem;
+            color: var(--text);
         }
 
         .secret-card {
@@ -203,7 +217,7 @@
         <div id="setup-view">
             <div class="card">
                 <h1>🎄 Criar Amigo Invisível</h1>
-                <p>Cadastre os nomes e WhatsApps. O sorteio fica protegido com senha pessoal (PIN) e você envia o link direto para cada pessoa.</p>
+                <p>Cadastre os nomes e WhatsApps. Cada pessoa receberá um <strong>link exclusivo e intransferível</strong> (sem lista de outros participantes) protegido por senha pessoal (PIN).</p>
 
                 <div id="error-box" class="alert error hidden"></div>
 
@@ -229,36 +243,28 @@
             <button type="button" id="btn-create" class="btn-primary" onclick="createRoom()">🎲 Realizar Sorteio e Gerar Envios</button>
         </div>
 
-        <!-- TELA 2: DISPARO INDIVIDUAL WHATSAPP + LINK GERAL -->
+        <!-- TELA 2: DISPARO INDIVIDUAL WHATSAPP -->
         <div id="created-view" class="card hidden">
-            <h1>📲 Enviar Convites</h1>
-            <p>Clique em <strong>Enviar no WhatsApp</strong> para cada pessoa. O link já abre direto no nome dela para criar a senha de 4 dígitos e ver o resultado em sigilo.</p>
+            <h1>📲 Enviar Convites Individuais</h1>
+            <p>Clique em <strong>Enviar no WhatsApp</strong> para cada pessoa. Cada link contém uma chave secreta exclusiva — ninguém consegue trocar de nome ou abrir o link de outra pessoa.</p>
 
             <div id="send-list" style="margin: 18px 0;"></div>
 
-            <hr style="border-color: var(--border); margin: 20px 0;">
-            <label style="font-size: 0.85rem; color: var(--muted); display: block; margin-bottom: 6px;">
-                Ou copie o link geral da sala:
-            </label>
-            <div class="share-box">
-                <input type="text" id="room-link" readonly>
-                <button type="button" class="btn-secondary" onclick="copyRoomLink()">Copiar</button>
+            <div style="text-align: center; margin-top: 20px;">
+                <button type="button" class="btn-secondary" style="font-size: 0.85rem;" onclick="newDraw()">Criar um novo sorteio</button>
             </div>
-            <p id="copy-feedback" style="color: #86efac; font-size: 0.85rem; margin-top: 8px;" class="hidden">✓ Link copiado!</p>
         </div>
 
-        <!-- TELA 3: CONSULTA DO PARTICIPANTE COM PIN -->
+        <!-- TELA 3: CONSULTA EXCLUSIVA DO PARTICIPANTE -->
         <div id="room-view" class="card hidden">
             <h1>🎁 Amigo Invisível</h1>
             <p id="room-info" style="color: var(--text); font-weight: 500;"></p>
-            <p>Confirme o <strong>seu nome</strong> abaixo:</p>
 
             <div id="room-error" class="alert error hidden"></div>
 
-            <div style="margin: 16px 0;">
-                <select id="user-select" onchange="onSelectParticipant()">
-                    <option value="">-- Selecione seu nome --</option>
-                </select>
+            <div id="participant-header" class="participant-badge hidden">
+                <span>Convite exclusivo de</span>
+                <strong id="participant-display-name">---</strong>
             </div>
 
             <!-- ETAPA DE SENHA -->
@@ -284,17 +290,14 @@
     <script>
         const FIREBASE_URL = "https://amigo-oculto-badcd-default-rtdb.firebaseio.com";
 
-        let currentRoomMeta = null;
         let currentRoomId = null;
+        let currentToken = null;
+        let currentPersonData = null;
 
         function escapeHtml(str) {
             const div = document.createElement("div");
             div.textContent = str;
             return div.innerHTML;
-        }
-
-        function sanitizeKey(str) {
-            return str.replace(/[.#$\[\]\/]/g, "_");
         }
 
         function formatBrazilPhone(digits) {
@@ -303,6 +306,13 @@
                 return digits;
             }
             return "55" + digits;
+        }
+
+        // Gera token criptográfico aleatório de 128 bits (32 caracteres hex)
+        function generateSecureToken(bytesLen = 16) {
+            const array = new Uint8Array(bytesLen);
+            crypto.getRandomValues(array);
+            return Array.from(array, (b) => b.toString(16).padStart(2, "0")).join("");
         }
 
         async function sha256(text) {
@@ -423,15 +433,6 @@
             return backtrack(0) ? assignment : null;
         }
 
-        function generateId(length = 8) {
-            const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-            let result = "";
-            for (let i = 0; i < length; i++) {
-                result += chars.charAt(Math.floor(Math.random() * chars.length));
-            }
-            return result;
-        }
-
         async function createRoom() {
             hideError();
 
@@ -470,23 +471,33 @@
                 return;
             }
 
-            const participantsMap = {};
+            // Cada participante recebe um token aleatório como chave no banco
+            const tokensMap = {};
             const pairsMap = {};
+            const generatedLinks = [];
 
-            names.forEach((giver, idx) => {
-                const key = sanitizeKey(giver);
-                participantsMap[key] = {
-                    displayName: giver,
+            const roomId = generateSecureToken(6);
+            const baseUrl = `${window.location.origin}${window.location.pathname}`;
+
+            participants.forEach((p, idx) => {
+                const token = generateSecureToken(16);
+                tokensMap[token] = {
+                    displayName: p.name,
                     pinHash: ""
                 };
-                pairsMap[key] = assigned[idx];
+                pairsMap[token] = assigned[idx];
+
+                generatedLinks.push({
+                    name: p.name,
+                    phone: p.phone,
+                    url: `${baseUrl}?sala=${roomId}&t=${token}`
+                });
             });
 
-            const roomId = generateId(8);
             const eventInfo = document.getElementById("event-info").value.trim();
             const payload = {
                 info: eventInfo,
-                participants: participantsMap,
+                tokens: tokensMap,
                 pairs: pairsMap
             };
 
@@ -503,27 +514,19 @@
 
                 if (!res.ok) throw new Error(`Status ${res.status} ao salvar no Firebase.`);
 
-                const baseUrl = `${window.location.origin}${window.location.pathname}`;
-                const generalUrl = `${baseUrl}?sala=${roomId}`;
-                document.getElementById("room-link").value = generalUrl;
-                currentRoomId = roomId;
-
-                // Monta os botões de envio individual para WhatsApp
                 const sendList = document.getElementById("send-list");
                 sendList.innerHTML = "";
 
-                participants.forEach((p) => {
-                    const key = sanitizeKey(p.name);
-                    const personalLink = `${baseUrl}?sala=${roomId}&p=${encodeURIComponent(key)}`;
-                    const formattedPhone = formatBrazilPhone(p.phone);
-                    const msg = `🎄 *Amigo Invisível* 🎄\n\nOlá, *${p.name}*! O sorteio já foi realizado.\n\nAcesse seu link exclusivo abaixo, crie uma senha de 4 números para proteger seu resultado e descubra quem você tirou:\n${personalLink}`;
+                generatedLinks.forEach((itemData) => {
+                    const formattedPhone = formatBrazilPhone(itemData.phone);
+                    const msg = `🎄 *Amigo Invisível* 🎄\n\nOlá, *${itemData.name}*! O sorteio já foi realizado.\n\nAcesse seu link exclusivo abaixo (não compartilhe com ninguém!), crie uma senha de 4 números e descubra quem você tirou:\n${itemData.url}`;
                     const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
 
                     const item = document.createElement("div");
                     item.className = "send-item";
                     item.innerHTML = `
                         <div class="send-info">
-                            <strong>${escapeHtml(p.name)}</strong>
+                            <strong>${escapeHtml(itemData.name)}</strong>
                             <span>+${formattedPhone}</span>
                         </div>
                         <a href="${waUrl}" target="_blank" rel="noopener" class="btn-wa" onclick="this.classList.add('sent'); this.textContent='✓ Aberto no WhatsApp';">
@@ -543,93 +546,51 @@
             }
         }
 
-        function copyRoomLink() {
-            const input = document.getElementById("room-link");
-            input.select();
-            navigator.clipboard.writeText(input.value);
-            document.getElementById("copy-feedback").classList.remove("hidden");
-        }
-
-        async function loadRoom(roomId, preselectedKey = null) {
+        async function loadParticipantByToken(roomId, token) {
             document.getElementById("setup-view").classList.add("hidden");
             document.getElementById("room-view").classList.remove("hidden");
 
             try {
-                const [infoRes, partRes] = await Promise.all([
+                const [infoRes, personRes] = await Promise.all([
                     fetch(`${FIREBASE_URL}/sorteios/${roomId}/info.json`),
-                    fetch(`${FIREBASE_URL}/sorteios/${roomId}/participants.json`)
+                    fetch(`${FIREBASE_URL}/sorteios/${roomId}/tokens/${token}.json`)
                 ]);
 
                 const info = await infoRes.json();
-                const participants = await partRes.json();
+                const person = await personRes.json();
 
-                if (!participants) {
-                    alert("Sorteio não encontrado ou expirado.");
-                    newDraw();
+                if (!person || !person.displayName) {
+                    showError("Link inválido ou expirado. Solicite seu link individual ao organizador.", "room-error");
                     return;
                 }
 
-                currentRoomMeta = participants;
                 currentRoomId = roomId;
+                currentToken = token;
+                currentPersonData = person;
 
                 if (info) {
                     document.getElementById("room-info").textContent = info;
                 }
 
-                const select = document.getElementById("user-select");
-                const sortedKeys = Object.keys(participants).sort((a, b) =>
-                    participants[a].displayName.localeCompare(participants[b].displayName, "pt-BR")
-                );
+                document.getElementById("participant-display-name").textContent = person.displayName;
+                document.getElementById("participant-header").classList.remove("hidden");
 
-                sortedKeys.forEach((key) => {
-                    const p = participants[key];
-                    const opt = document.createElement("option");
-                    opt.value = key;
-                    opt.textContent = p.pinHash ? `🔒 ${p.displayName} (senha definida)` : `🆕 ${p.displayName}`;
-                    select.appendChild(opt);
-                });
-
-                // Se veio pelo link individual do WhatsApp (?sala=...&p=...), já seleciona a pessoa
-                if (preselectedKey && participants[preselectedKey]) {
-                    select.value = preselectedKey;
-                    await onSelectParticipant();
+                const instruction = document.getElementById("pin-instruction");
+                if (person.pinHash) {
+                    instruction.textContent = `Este convite já está protegido. Digite sua senha de 4 dígitos para visualizar:`;
+                } else {
+                    instruction.textContent = `Primeiro acesso! Crie uma senha de 4 números para proteger seu resultado:`;
                 }
+
+                document.getElementById("pin-section").classList.remove("hidden");
+                document.getElementById("pin-code").focus();
             } catch (err) {
-                alert("Erro ao carregar o sorteio.");
+                showError("Erro ao carregar o convite: " + err.message, "room-error");
             }
-        }
-
-        async function onSelectParticipant() {
-            hideError("room-error");
-            document.getElementById("reveal-result").classList.add("hidden");
-            document.getElementById("pin-code").value = "";
-
-            const key = document.getElementById("user-select").value;
-            const pinSection = document.getElementById("pin-section");
-
-            if (!key) {
-                pinSection.classList.add("hidden");
-                return;
-            }
-
-            const res = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/participants/${key}.json`);
-            const latest = await res.json();
-            currentRoomMeta[key] = latest;
-
-            const instruction = document.getElementById("pin-instruction");
-            if (latest.pinHash) {
-                instruction.textContent = `Este nome já está protegido. Digite a senha de 4 dígitos de ${latest.displayName}:`;
-            } else {
-                instruction.textContent = `Primeiro acesso de ${latest.displayName}! Crie uma senha de 4 números para bloquear este nome contra curiosos:`;
-            }
-
-            pinSection.classList.remove("hidden");
-            document.getElementById("pin-code").focus();
         }
 
         async function handlePinSubmit() {
             hideError("room-error");
-            const key = document.getElementById("user-select").value;
             const pin = document.getElementById("pin-code").value.trim();
 
             if (!/^\d{4}$/.test(pin)) {
@@ -642,27 +603,24 @@
             btn.textContent = "Verificando...";
 
             try {
-                const enteredHash = await sha256(`${currentRoomId}:${key}:${pin}`);
+                const enteredHash = await sha256(`${currentRoomId}:${currentToken}:${pin}`);
 
-                const checkRes = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/participants/${key}.json`);
-                const personData = await checkRes.json();
+                const checkRes = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/tokens/${currentToken}.json`);
+                const latestData = await checkRes.json();
 
-                if (!personData.pinHash) {
-                    await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/participants/${key}/pinHash.json`, {
+                if (!latestData.pinHash) {
+                    await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/tokens/${currentToken}/pinHash.json`, {
                         method: "PUT",
                         body: JSON.stringify(enteredHash)
                     });
-                    personData.pinHash = enteredHash;
-                    currentRoomMeta[key] = personData;
-
-                    const opt = document.querySelector(`#user-select option[value="${key}"]`);
-                    if (opt) opt.textContent = `🔒 ${personData.displayName} (senha definida)`;
-                } else if (personData.pinHash !== enteredHash) {
-                    showError("Senha incorreta! Apenas o dono deste nome pode visualizar o resultado.", "room-error");
+                    latestData.pinHash = enteredHash;
+                    currentPersonData = latestData;
+                } else if (latestData.pinHash !== enteredHash) {
+                    showError("Senha incorreta! Tente novamente.", "room-error");
                     return;
                 }
 
-                const targetRes = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/pairs/${key}.json`);
+                const targetRes = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/pairs/${currentToken}.json`);
                 const targetName = await targetRes.json();
 
                 document.getElementById("target-name").textContent = targetName;
@@ -682,9 +640,9 @@
         // Inicialização
         const params = new URLSearchParams(window.location.search);
         const sala = params.get("sala");
-        const pessoa = params.get("p");
-        if (sala) {
-            loadRoom(sala, pessoa);
+        const token = params.get("t");
+        if (sala && token) {
+            loadParticipantByToken(sala, token);
         } else {
             addParticipant();
             addParticipant();
