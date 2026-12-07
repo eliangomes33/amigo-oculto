@@ -13,7 +13,8 @@
             --muted: #94a3b8;
             --primary: #dc2626;
             --primary-hover: #b91c1c;
-            --success: #16a34a;
+            --whatsapp: #16a34a;
+            --whatsapp-hover: #15803d;
             --gold: #eab308;
         }
 
@@ -29,7 +30,7 @@
             min-height: 100vh;
         }
 
-        .container { width: 100%; max-width: 560px; }
+        .container { width: 100%; max-width: 600px; }
 
         .card {
             background: var(--card);
@@ -47,7 +48,7 @@
 
         .row {
             display: grid;
-            grid-template-columns: 1fr auto;
+            grid-template-columns: 1fr 1fr auto;
             gap: 10px;
             margin-bottom: 10px;
         }
@@ -107,6 +108,38 @@
         }
         .btn-primary:hover { background: var(--primary-hover); }
 
+        .send-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 14px;
+            background: #0f172a;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            margin-bottom: 10px;
+            gap: 12px;
+        }
+
+        .send-info strong { display: block; font-size: 1.05rem; }
+        .send-info span { color: var(--muted); font-size: 0.85rem; }
+
+        .btn-wa {
+            background: var(--whatsapp);
+            color: white;
+            text-decoration: none;
+            padding: 10px 16px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            white-space: nowrap;
+            display: inline-block;
+        }
+        .btn-wa:hover { background: var(--whatsapp-hover); }
+        .btn-wa.sent {
+            background: #334155;
+            color: #94a3b8;
+        }
+
         .alert {
             padding: 12px;
             border-radius: 8px;
@@ -158,7 +191,8 @@
 
         .hidden { display: none !important; }
 
-        @media (max-width: 500px) {
+        @media (max-width: 520px) {
+            .row { grid-template-columns: 1fr; }
             .restriction-row { grid-template-columns: 1fr; }
         }
     </style>
@@ -169,7 +203,7 @@
         <div id="setup-view">
             <div class="card">
                 <h1>🎄 Criar Amigo Invisível</h1>
-                <p>Cadastre os nomes e gere um <strong>único link</strong>. Cada pessoa criará uma senha pessoal no primeiro acesso para proteger seu resultado contra curiosos.</p>
+                <p>Cadastre os nomes e WhatsApps. O sorteio fica protegido com senha pessoal (PIN) e você envia o link direto para cada pessoa.</p>
 
                 <div id="error-box" class="alert error hidden"></div>
 
@@ -192,29 +226,32 @@
                 <button type="button" class="btn-secondary" onclick="addRestriction()">+ Adicionar restrição</button>
             </div>
 
-            <button type="button" id="btn-create" class="btn-primary" onclick="createRoom()">🎲 Realizar Sorteio e Gerar Link Único</button>
+            <button type="button" id="btn-create" class="btn-primary" onclick="createRoom()">🎲 Realizar Sorteio e Gerar Envios</button>
         </div>
 
-        <!-- TELA 2: LINK ÚNICO GERADO -->
+        <!-- TELA 2: DISPARO INDIVIDUAL WHATSAPP + LINK GERAL -->
         <div id="created-view" class="card hidden">
-            <h1>✅ Sorteio Realizado!</h1>
-            <p>Copie o link único abaixo e envie no grupo. Cada participante vai travar o próprio nome com uma senha pessoal na primeira vez que abrir.</p>
+            <h1>📲 Enviar Convites</h1>
+            <p>Clique em <strong>Enviar no WhatsApp</strong> para cada pessoa. O link já abre direto no nome dela para criar a senha de 4 dígitos e ver o resultado em sigilo.</p>
 
-            <div class="share-box">
-                <input type="text" id="room-link" readonly>
-                <button type="button" class="btn-primary" style="width: auto; margin-top: 0;" onclick="copyRoomLink()">Copiar</button>
-            </div>
-            <p id="copy-feedback" style="color: #86efac; font-size: 0.85rem; margin-top: 8px;" class="hidden">✓ Link copiado!</p>
+            <div id="send-list" style="margin: 18px 0;"></div>
 
             <hr style="border-color: var(--border); margin: 20px 0;">
-            <button type="button" class="btn-secondary" style="width: 100%;" onclick="openCreatedRoom()">Acessar tela do sorteio</button>
+            <label style="font-size: 0.85rem; color: var(--muted); display: block; margin-bottom: 6px;">
+                Ou copie o link geral da sala:
+            </label>
+            <div class="share-box">
+                <input type="text" id="room-link" readonly>
+                <button type="button" class="btn-secondary" onclick="copyRoomLink()">Copiar</button>
+            </div>
+            <p id="copy-feedback" style="color: #86efac; font-size: 0.85rem; margin-top: 8px;" class="hidden">✓ Link copiado!</p>
         </div>
 
         <!-- TELA 3: CONSULTA DO PARTICIPANTE COM PIN -->
         <div id="room-view" class="card hidden">
             <h1>🎁 Amigo Invisível</h1>
             <p id="room-info" style="color: var(--text); font-weight: 500;"></p>
-            <p>Selecione o <strong>seu nome</strong> abaixo:</p>
+            <p>Confirme o <strong>seu nome</strong> abaixo:</p>
 
             <div id="room-error" class="alert error hidden"></div>
 
@@ -260,6 +297,14 @@
             return str.replace(/[.#$\[\]\/]/g, "_");
         }
 
+        function formatBrazilPhone(digits) {
+            if (!digits) return "";
+            if (digits.startsWith("55") && (digits.length === 12 || digits.length === 13)) {
+                return digits;
+            }
+            return "55" + digits;
+        }
+
         async function sha256(text) {
             const data = new TextEncoder().encode(text);
             const hashBuffer = await crypto.subtle.digest("SHA-256", data);
@@ -278,12 +323,13 @@
             document.getElementById(boxId).classList.add("hidden");
         }
 
-        function addParticipant(name = "") {
+        function addParticipant(name = "", phone = "") {
             const list = document.getElementById("participants-list");
             const row = document.createElement("div");
             row.className = "row participant-row";
             row.innerHTML = `
-                <input type="text" class="p-name" placeholder="Nome do participante" value="${escapeHtml(name)}" oninput="refreshRestrictionSelects()">
+                <input type="text" class="p-name" placeholder="Nome (ex: João)" value="${escapeHtml(name)}" oninput="refreshRestrictionSelects()">
+                <input type="tel" class="p-phone" placeholder="WhatsApp com DDD (ex: 91988887777)" value="${escapeHtml(phone)}">
                 <button type="button" class="btn-remove" title="Remover" onclick="this.parentElement.remove(); refreshRestrictionSelects();">✕</button>
             `;
             list.appendChild(row);
@@ -291,12 +337,15 @@
         }
 
         function getParticipantsFromDOM() {
-            const names = [];
-            document.querySelectorAll(".p-name").forEach((input) => {
-                const val = input.value.trim();
-                if (val) names.push(val);
+            const list = [];
+            document.querySelectorAll(".participant-row").forEach((row) => {
+                const name = row.querySelector(".p-name").value.trim();
+                const phone = row.querySelector(".p-phone").value.replace(/\D/g, "");
+                if (name) {
+                    list.push({ name, phone });
+                }
             });
-            return names;
+            return list;
         }
 
         function addRestriction() {
@@ -329,14 +378,14 @@
                 const prevB = selB.value;
 
                 const optionsHtml = participants
-                    .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+                    .map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`)
                     .join("");
 
                 selA.innerHTML = optionsHtml;
                 selB.innerHTML = optionsHtml;
 
-                if (participants.includes(prevA)) selA.value = prevA;
-                if (participants.includes(prevB)) selB.value = prevB;
+                if (participants.some((p) => p.name === prevA)) selA.value = prevA;
+                if (participants.some((p) => p.name === prevB)) selB.value = prevB;
             });
         }
 
@@ -386,16 +435,24 @@
         async function createRoom() {
             hideError();
 
-            const names = getParticipantsFromDOM();
-            if (names.length < 3) {
+            const participants = getParticipantsFromDOM();
+            if (participants.length < 3) {
                 showError("Cadastre pelo menos 3 participantes.");
                 return;
             }
 
+            const names = participants.map((p) => p.name);
             const lower = names.map((n) => n.toLowerCase());
             if (new Set(lower).size !== names.length) {
                 showError("Existem nomes repetidos. Diferencie-os com sobrenome.");
                 return;
+            }
+
+            for (const p of participants) {
+                if (p.phone.length < 10) {
+                    showError(`Informe um WhatsApp válido com DDD para "${p.name}".`);
+                    return;
+                }
             }
 
             const forbiddenPairs = [];
@@ -413,7 +470,6 @@
                 return;
             }
 
-            // Separa metadados públicos (lista de nomes e status de bloqueio) dos pares sorteados
             const participantsMap = {};
             const pairsMap = {};
 
@@ -421,14 +477,15 @@
                 const key = sanitizeKey(giver);
                 participantsMap[key] = {
                     displayName: giver,
-                    pinHash: "" // Vazio até o primeiro acesso
+                    pinHash: ""
                 };
                 pairsMap[key] = assigned[idx];
             });
 
             const roomId = generateId(8);
+            const eventInfo = document.getElementById("event-info").value.trim();
             const payload = {
-                info: document.getElementById("event-info").value.trim(),
+                info: eventInfo,
                 participants: participantsMap,
                 pairs: pairsMap
             };
@@ -446,9 +503,35 @@
 
                 if (!res.ok) throw new Error(`Status ${res.status} ao salvar no Firebase.`);
 
-                const shareUrl = `${window.location.origin}${window.location.pathname}?sala=${roomId}`;
-                document.getElementById("room-link").value = shareUrl;
+                const baseUrl = `${window.location.origin}${window.location.pathname}`;
+                const generalUrl = `${baseUrl}?sala=${roomId}`;
+                document.getElementById("room-link").value = generalUrl;
                 currentRoomId = roomId;
+
+                // Monta os botões de envio individual para WhatsApp
+                const sendList = document.getElementById("send-list");
+                sendList.innerHTML = "";
+
+                participants.forEach((p) => {
+                    const key = sanitizeKey(p.name);
+                    const personalLink = `${baseUrl}?sala=${roomId}&p=${encodeURIComponent(key)}`;
+                    const formattedPhone = formatBrazilPhone(p.phone);
+                    const msg = `🎄 *Amigo Invisível* 🎄\n\nOlá, *${p.name}*! O sorteio já foi realizado.\n\nAcesse seu link exclusivo abaixo, crie uma senha de 4 números para proteger seu resultado e descubra quem você tirou:\n${personalLink}`;
+                    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
+
+                    const item = document.createElement("div");
+                    item.className = "send-item";
+                    item.innerHTML = `
+                        <div class="send-info">
+                            <strong>${escapeHtml(p.name)}</strong>
+                            <span>+${formattedPhone}</span>
+                        </div>
+                        <a href="${waUrl}" target="_blank" rel="noopener" class="btn-wa" onclick="this.classList.add('sent'); this.textContent='✓ Aberto no WhatsApp';">
+                            📲 Enviar no WhatsApp
+                        </a>
+                    `;
+                    sendList.appendChild(item);
+                });
 
                 document.getElementById("setup-view").classList.add("hidden");
                 document.getElementById("created-view").classList.remove("hidden");
@@ -456,7 +539,7 @@
                 showError("Erro ao conectar ao banco: " + err.message);
             } finally {
                 btn.disabled = false;
-                btn.textContent = "🎲 Realizar Sorteio e Gerar Link Único";
+                btn.textContent = "🎲 Realizar Sorteio e Gerar Envios";
             }
         }
 
@@ -467,16 +550,11 @@
             document.getElementById("copy-feedback").classList.remove("hidden");
         }
 
-        function openCreatedRoom() {
-            window.location.href = `${window.location.pathname}?sala=${currentRoomId}`;
-        }
-
-        async function loadRoom(roomId) {
+        async function loadRoom(roomId, preselectedKey = null) {
             document.getElementById("setup-view").classList.add("hidden");
             document.getElementById("room-view").classList.remove("hidden");
 
             try {
-                // Busca apenas info e participants (sem baixar o nó /pairs ainda)
                 const [infoRes, partRes] = await Promise.all([
                     fetch(`${FIREBASE_URL}/sorteios/${roomId}/info.json`),
                     fetch(`${FIREBASE_URL}/sorteios/${roomId}/participants.json`)
@@ -510,6 +588,12 @@
                     opt.textContent = p.pinHash ? `🔒 ${p.displayName} (senha definida)` : `🆕 ${p.displayName}`;
                     select.appendChild(opt);
                 });
+
+                // Se veio pelo link individual do WhatsApp (?sala=...&p=...), já seleciona a pessoa
+                if (preselectedKey && participants[preselectedKey]) {
+                    select.value = preselectedKey;
+                    await onSelectParticipant();
+                }
             } catch (err) {
                 alert("Erro ao carregar o sorteio.");
             }
@@ -528,7 +612,6 @@
                 return;
             }
 
-            // Revalida no servidor se alguém acabou de cadastrar uma senha para esse nome
             const res = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/participants/${key}.json`);
             const latest = await res.json();
             currentRoomMeta[key] = latest;
@@ -561,12 +644,10 @@
             try {
                 const enteredHash = await sha256(`${currentRoomId}:${key}:${pin}`);
 
-                // Consulta o estado mais recente no Firebase para evitar condição de corrida
                 const checkRes = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/participants/${key}.json`);
                 const personData = await checkRes.json();
 
                 if (!personData.pinHash) {
-                    // Primeiro acesso: salva o hash da senha
                     await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/participants/${key}/pinHash.json`, {
                         method: "PUT",
                         body: JSON.stringify(enteredHash)
@@ -574,7 +655,6 @@
                     personData.pinHash = enteredHash;
                     currentRoomMeta[key] = personData;
 
-                    // Atualiza o ícone no select
                     const opt = document.querySelector(`#user-select option[value="${key}"]`);
                     if (opt) opt.textContent = `🔒 ${personData.displayName} (senha definida)`;
                 } else if (personData.pinHash !== enteredHash) {
@@ -582,7 +662,6 @@
                     return;
                 }
 
-                // Senha validada: busca apenas o resultado específico dessa pessoa
                 const targetRes = await fetch(`${FIREBASE_URL}/sorteios/${currentRoomId}/pairs/${key}.json`);
                 const targetName = await targetRes.json();
 
@@ -603,8 +682,9 @@
         // Inicialização
         const params = new URLSearchParams(window.location.search);
         const sala = params.get("sala");
+        const pessoa = params.get("p");
         if (sala) {
-            loadRoom(sala);
+            loadRoom(sala, pessoa);
         } else {
             addParticipant();
             addParticipant();
